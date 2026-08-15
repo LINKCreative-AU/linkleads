@@ -24,7 +24,7 @@
     site: 'all', panel: 'leads',
     leads: [], filters: { status: '', q: '', assignee: '' },
     lastSeen: localStorage.getItem('ll_lastseen') || new Date().toISOString(),
-    unread: 0, statsDays: 30,
+    unread: 0, statsDays: 30, perfDays: 28,
   };
 
   // ---------------------------------------------------------------- api
@@ -99,16 +99,152 @@
     $('#site-tabs').querySelectorAll('button').forEach((b) => b.onclick = () => { state.site = b.dataset.site; renderTabs(); show(state.panel); });
   }
   function renderPanelNav() {
-    const panels = [['leads', 'leads'], ['stats', 'stats'], ['routing', 'routing'], ['team', 'team']];
+    const panels = [['leads', 'leads'], ['performance', 'performance'], ['stats', 'stats'], ['routing', 'routing'], ['team', 'team']];
     $('#panel-nav').innerHTML = panels.map(([id, label]) => `<button data-p="${id}" class="${state.panel === id ? 'on' : ''}">${label}</button>`).join('');
     $('#panel-nav').querySelectorAll('button').forEach((b) => b.onclick = () => show(b.dataset.p));
   }
   function show(panel) {
     state.panel = panel; renderPanelNav();
     if (panel === 'leads') return renderLeads();
+    if (panel === 'performance') return renderPerformance();
     if (panel === 'stats') return renderStats();
     if (panel === 'routing') return renderRouting();
     return renderTeam();
+  }
+
+
+  // ---------------------------------------------------------------- performance
+  // The performance desk. Deliberately shaped like the lead panel rather than
+  // like a report: the issue queue is the centre of the page and everything
+  // else is context for it, because a queue gets worked and a chart gets
+  // glanced at once.
+
+  const PERF_KIND = {
+    form_break: 'broken form', ingest_silence: 'no leads', page_decay: 'decaying page',
+    ctr_compression: 'clicks lost, rank held', cannibalisation: 'brands competing',
+    striking_distance: 'opportunity', not_converting: 'not converting',
+  };
+
+  // Hand-rolled because the house has no chart library and does not need one:
+  // a sparkline is a polyline and a fill, and a desk wants tables anyway.
+  function spark(series, color) {
+    if (!series || series.length < 2) return '';
+    const vs = series.map((p) => p.v);
+    const max = Math.max(1, ...vs);
+    const W = 100, H = 28;
+    const pts = vs.map((v, i) => [(i / (vs.length - 1)) * W, H - (v / max) * (H - 2) - 1]);
+    const line = pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+    return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="trend">
+      <polygon points="0,${H} ${line} ${W},${H}" fill="${color}" opacity=".12"></polygon>
+      <polyline points="${line}" fill="none" stroke="${color}" stroke-width="1.5" vector-effect="non-scaling-stroke"></polyline>
+    </svg>`;
+  }
+
+  const pctChange = (v) => v == null ? '' :
+    `<span class="delta ${v >= 0 ? 'up' : 'down'}">${v >= 0 ? '▲' : '▼'} ${Math.abs(Math.round(v * 100))}%</span>`;
+
+  async function renderPerformance() {
+    $('#main').innerHTML = '<p class="empty">loading…</p>';
+    let d;
+    try { d = await api(`/api/perf?site=${encodeURIComponent(state.site)}&days=${state.perfDays}`); }
+    catch (e) { $('#main').innerHTML = `<div class="card empty">${esc(e.message)}</div>`; return; }
+    const t = d.tiles;
+    const problems = (d.issues || []).filter((i) => i.kind !== 'striking_distance');
+    const opps = (d.issues || []).filter((i) => i.kind === 'striking_distance');
+
+    const issueRow = (i) => `
+      <div class="issue ${i.status === 'acknowledged' ? 'ack' : ''}" data-id="${esc(i.id)}">
+        <div class="issue-bar" style="background:${i.severity >= 70 ? 'var(--serious)' : i.severity >= 40 ? 'var(--warn)' : 'var(--line)'}"></div>
+        <div class="issue-body">
+          <div class="issue-meta">
+            <span class="site-pill"><i style="background:${siteColor(i.site)}"></i>${esc(i.site)}</span>
+            <span class="kind">${esc(PERF_KIND[i.kind] || i.kind)}</span>
+            ${i.value_cents_at_risk ? `<span class="risk">${fmt$(i.value_cents_at_risk)}</span>` : ''}
+            ${i.status === 'acknowledged' ? '<span class="kind">acknowledged</span>' : ''}
+          </div>
+          <p class="issue-head">${esc(i.headline)}</p>
+        </div>
+        <div class="issue-act">
+          ${i.status === 'open' ? `<button class="btn ghost sm" data-act="acknowledge">ack</button>` : ''}
+          <button class="btn ghost sm" data-act="resolve">resolve</button>
+        </div>
+      </div>`;
+
+    const setup = !d.configured ? `
+      <div class="card notice">
+        <b>Search Console is not connected yet.</b> The funnel numbers below are live —
+        they come from our own tracker and the leads table. Clicks, pages and keyword
+        opportunities stay empty until a LINK service account is added as a restricted
+        user on each property and <code>gsc_property</code> is set in <code>perf_sites</code>.
+        See <code>PERFORMANCE.md</code>.
+      </div>` : '';
+
+    $('#main').innerHTML = `
+      <div class="filters">
+        <select id="p-days">${[7, 28, 90].map((n) => `<option value="${n}" ${state.perfDays === n ? 'selected' : ''}>last ${n} days</option>`).join('')}</select>
+        ${t.week ? `<span class="hint">funnel week of ${esc(t.week)}</span>` : ''}
+      </div>
+      ${setup}
+      <div class="tiles">
+        <div class="tile">
+          <div class="t-label">organic clicks</div>
+          <div class="t-value">${(t.clicks || 0).toLocaleString()} ${pctChange(t.clicks_change)}</div>
+          ${spark(d.series.clicks, '#1283eb')}
+          <div class="t-sub">last ${d.days} days · Search Console</div>
+        </div>
+        <div class="tile">
+          <div class="t-label">organic leads</div>
+          <div class="t-value">${t.organic_leads || 0}<span class="t-of"> of ${t.leads || 0}</span></div>
+          <div class="t-sub">last complete week</div>
+        </div>
+        <div class="tile">
+          <div class="t-label">won value</div>
+          <div class="t-value">${fmt$(t.won_value_cents)}</div>
+          <div class="t-sub">rolling 90 days · ${t.value_coverage != null ? Math.round(t.value_coverage * 100) + '% of won leads valued' : 'no won leads yet'}</div>
+        </div>
+        <div class="tile ${t.open_issues ? 'alarm' : ''}">
+          <div class="t-label">open issues</div>
+          <div class="t-value">${t.open_issues || 0}</div>
+          <div class="t-sub">${t.at_risk_cents ? fmt$(t.at_risk_cents) + ' at risk' : 'nothing flagged'}${t.opportunities ? ` · ${t.opportunities} opportunities` : ''}</div>
+        </div>
+      </div>
+
+      <div class="section-title">what needs attention</div>
+      ${problems.length ? `<div class="issues">${problems.map(issueRow).join('')}</div>`
+        : '<div class="card empty">Nothing flagged. The detectors run Monday morning.</div>'}
+
+      ${d.money_pages && d.money_pages.length ? `
+      <div class="section-title">pages that earn</div>
+      <div class="card scroll">
+        <table class="grid">
+          <thead><tr><th>page</th><th>clicks</th><th>change</th><th>position</th><th>won</th><th>per click</th></tr></thead>
+          <tbody>${d.money_pages.slice(0, 20).map((p) => `
+            <tr>
+              <td>${state.site === 'all' ? `<span class="site-pill"><i style="background:${siteColor(p.site)}"></i></span>` : ''}${esc(p.path)}</td>
+              <td class="num">${p.clicks.toLocaleString()}</td>
+              <td class="num">${pctChange(p.change)}</td>
+              <td class="num">${p.position != null ? p.position : '—'}</td>
+              <td class="num">${p.won_cents ? fmt$(p.won_cents) : '—'}</td>
+              <td class="num">${p.epc_cents ? fmt$(p.epc_cents) : '—'}</td>
+            </tr>`).join('')}</tbody>
+        </table>
+      </div>` : ''}
+
+      ${opps.length ? `
+      <div class="section-title">worth doing next</div>
+      <div class="issues">${opps.slice(0, 15).map(issueRow).join('')}</div>` : ''}`;
+
+    $('#p-days').onchange = (e) => { state.perfDays = +e.target.value; renderPerformance(); };
+    $('#main').querySelectorAll('.issue [data-act]').forEach((b) => {
+      b.onclick = async () => {
+        const id = b.closest('.issue').dataset.id;
+        try {
+          await api('/api/perf', { id, action: b.dataset.act });
+          toast(b.dataset.act === 'resolve' ? 'Resolved.' : 'Acknowledged.');
+          renderPerformance();
+        } catch (e) { toast(esc(e.message)); }
+      };
+    });
   }
 
   // ---------------------------------------------------------------- leads

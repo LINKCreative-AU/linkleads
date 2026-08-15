@@ -104,11 +104,17 @@ api/lead-action.js   take/assign/status/note/value/service      session
 api/routing.js       routing rules read + admin edit            session
 api/stats.js         dashboard numbers + OS bridge              session
 api/cron.js          hourly SLA reminder sweep                  CRON_SECRET
+api/perf-sync.js     daily GSC + funnel rollup                   CRON_SECRET
+api/perf-detect.js   weekly detectors + Slack digest             CRON_SECRET
+api/perf.js          performance panel data + issue actions      session
+api/_lib/gsc.js      Search Console client (service account)
 t.js                 self-hosted tracker the sites embed
 supabase/schema.sql  run once
 supabase/engine.sql  run once, after schema.sql — the outbound tables
+supabase/performance.sql  run once, after schema.sql — the performance desk
 ENGINE.md            the Engine Room: outbound spec + play 1
 WIRING.md            which sites push in, and the keys/rules to switch it on
+PERFORMANCE.md       the performance desk: sources, detectors, setup
 ```
 
 ## Later (planned, not built)
