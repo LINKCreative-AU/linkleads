@@ -9,6 +9,18 @@
       "schedule": "0 17 * * *"
     },
     {
+      "path": "/api/serp-check",
+      "schedule": "30 17 * * *"
+    },
+    {
+      "path": "/api/audit-run",
+      "schedule": "0 18 * * 0"
+    },
+    {
+      "path": "/api/ahrefs-sync",
+      "schedule": "30 18 * * 0"
+    },
+    {
       "path": "/api/perf-detect",
       "schedule": "0 22 * * 0"
     }

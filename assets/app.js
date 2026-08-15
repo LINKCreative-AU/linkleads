@@ -123,6 +123,7 @@
     form_break: 'broken form', ingest_silence: 'no leads', page_decay: 'decaying page',
     ctr_compression: 'clicks lost, rank held', cannibalisation: 'brands competing',
     striking_distance: 'opportunity', not_converting: 'not converting',
+    rank_drop: 'rank slipped', page_defect: 'technical fault',
   };
 
   // Hand-rolled because the house has no chart library and does not need one:

@@ -15,6 +15,7 @@
 
 const { sbGet, sbWrite, requireAdmin, LEADS_URL } = require('./_lib/config');
 const { slack } = require('./_lib/notify');
+const crawl = require('./_lib/crawl');
 
 const DAY = 86400e3;
 const money = (cents) => `$${Math.round((cents || 0) / 100).toLocaleString()}`;
@@ -47,12 +48,18 @@ module.exports = async (req, res) => {
     const since90 = new Date(now - 90 * DAY).toISOString();
     const since10w = new Date(now - 70 * DAY).toISOString().slice(0, 10);
 
-    const [pages, queries, funnel, wonLeads] = await Promise.all([
+    const [pages, queries, funnel, wonLeads, ranks, audits] = await Promise.all([
       sbGet(`gsc_pages?day=gte.${since56}&select=site,day,page,clicks,impressions,position&limit=100000`),
       sbGet(`gsc_queries?week=gte.${since10w}&select=site,week,query,page,clicks,impressions,position&limit=50000`),
       sbGet(`funnel_weekly?week=gte.${since10w}&select=*&limit=20000`),
       sbGet(`leads?status=eq.won&created_at=gte.${since90}&select=site,value_cents,details,page_url&limit=5000`),
+      sbGet(`serp_ranks?day=gte.${new Date(now - 21 * DAY).toISOString().slice(0, 10)}&select=site,keyword_id,day,position,url,competitors&limit=20000`),
+      sbGet('audit_pages?select=site,url,score,issues,checked_at&limit=5000'),
     ]);
+    const keywords = (ranks || []).length
+      ? (await sbGet('serp_keywords?select=id,site,keyword,location&limit=5000')) || []
+      : [];
+    const kwById = Object.fromEntries(keywords.map((k) => [k.id, k]));
 
     const found = [];                  // every issue detected this run
     const add = (o) => found.push(o);
@@ -233,6 +240,56 @@ module.exports = async (req, res) => {
       // real content work, which is more than anyone will get through anyway.
       opportunities.sort((a, b) => (b.value_cents_at_risk || 0) - (a.value_cents_at_risk || 0) || b.severity - a.severity);
       opportunities.slice(0, 10).forEach(add);
+
+      // ---- 5b. rank drops on tracked keywords. Search Console tells us
+      // where we rank for terms we already appear on; this is the other half
+      // - the terms we chose to care about, checked on a real SERP, with the
+      // competitor who took the spot named rather than guessed at.
+      const siteRanks = (ranks || []).filter((r) => r.site === site);
+      const byKw = {};
+      for (const r of siteRanks) (byKw[r.keyword_id] || (byKw[r.keyword_id] = [])).push(r);
+      for (const [kid, rows] of Object.entries(byKw)) {
+        if (rows.length < 2) continue;
+        rows.sort((a, b) => a.day.localeCompare(b.day));
+        const latest = rows[rows.length - 1];
+        const before = rows[rows.length - 2];
+        const kw = kwById[kid];
+        if (!kw) continue;
+        const fellOut = before.position && !latest.position;
+        const slipped = before.position && latest.position && (latest.position - before.position) >= 5;
+        if (!fellOut && !slipped) continue;
+        // Who is above us now that was not before - the actionable half.
+        const taker = ((latest.competitors || []).find((c) => c.position < (latest.position || 101)) || {}).domain;
+        add({
+          site, kind: 'rank_drop', subject: kw.keyword,
+          severity: fellOut ? 75 : clamp(30 + (latest.position - before.position) * 3, 30, 70),
+          value_cents_at_risk: null,
+          headline: fellOut
+            ? `"${kw.keyword}" has dropped out of the top 100 (was ${before.position})${taker ? `. ${taker} holds the top spot now.` : '.'}`
+            : `"${kw.keyword}" slipped from ${before.position} to ${latest.position}${taker ? `. ${taker} is above us.` : '.'}`,
+          evidence: { keyword: kw.keyword, location: kw.location, from: before.position, to: latest.position, url: latest.url, top: (latest.competitors || []).slice(0, 3) },
+        });
+      }
+
+      // ---- 5c. technical defects on pages that matter. The crawler checks
+      // the top pages by clicks, so anything it finds is on a page real
+      // visitors land on. Only the defects that actually cost traffic get a
+      // row - a long title does not need anyone's Monday.
+      const SERIOUS = ['no_https', 'not_responsive', 'http_error', 'noindex', 'no_title'];
+      for (const a of (audits || []).filter((x) => x.site === site)) {
+        const serious = (a.issues || []).filter((i) => SERIOUS.includes(i));
+        if (!serious.length) continue;
+        const path = normPath(a.url);
+        const rate = epc(site, path);
+        add({
+          site, kind: 'page_defect', subject: path,
+          severity: clamp(100 - (a.score || 0), 25, 95),
+          value_cents_at_risk: null,
+          headline: `${path}: ${serious.map((i) => crawl.ISSUE_LABEL[i] || i).join(', ')}.` +
+            (rate > 0 ? ` This page earns ${money(rate)} a click.` : ''),
+          evidence: { url: a.url, score: a.score, issues: a.issues },
+        });
+      }
     }
 
     // ---- 6. cross-brand cannibalisation. The one insight that only exists at

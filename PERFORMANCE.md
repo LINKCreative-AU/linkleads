@@ -36,7 +36,9 @@ set* — a hygiene number that happens to create the incentive to fill it in.
 |---|---|---|
 | **Search Console** | clicks, impressions, position, by day/page/query | It is what Google actually did, not a model of it. Free and unsampled. Ahrefs' traffic figures are an estimate of this same thing — never show both for one concept or someone loses a meeting to the discrepancy. |
 | **Our own tables** | sessions, form starts/submits, leads, won value | `usage_events` + `leads`, joined on `session_id` and landing page. This is the half nobody else has. |
-| **Ahrefs** | competitors, backlinks, DR, volume for terms we do *not* rank for | Only what GSC cannot see. Weekly, small pulls — the API is unit-metered and the budget is real (400k/month, and roughly half was already spent this cycle). Stage 5, deliberately last. |
+| **DataForSEO** | rank + every competitor's position on chosen keywords | A live SERP costs a fraction of a cent and returns the whole result page, so competitor positions come free in the same response. Ahrefs meters that separately. The pattern is ported from linkmarketing's `rankcheck`, in production since July. |
+| **Our own crawler** | technical defects on our pages | `api/_lib/crawl.js`. No key, no cost, and the same component scores prospects for the rebuild-for-rank play. |
+| **Ahrefs** | backlinks, domain rating, keyword volumes | Only the three things that need a trillion-edge link graph or purchased clickstream — they cannot be rebuilt at any sane cost. Three calls per site per week. |
 
 **Vercel Web Analytics is deliberately not used.** `t.js` already captures
 everything it would give us — pageviews, referrers, devices, scroll, top pages
@@ -65,7 +67,16 @@ Search Console is connected.
 5. **Brands competing** — two or more LINK sites in the top 20 for one query.
    The only insight that is structurally impossible from a single-site view,
    and the fix (which brand owns the term) is a group decision.
-6. **Opportunities** — queries at position 4–15 with real impressions, valued
+6. **Rank slipped** — a tracked keyword down five or more places, or out of
+   the top 100 entirely, with the competitor who took the spot **named** rather
+   than guessed at. Search Console tells you where you rank for terms you
+   already appear on; this is the other half — the terms you chose to care
+   about, checked on a real SERP.
+7. **Technical fault** — a serious defect (no HTTPS, no mobile layout, an error
+   page, a noindex, a missing title) on a page real visitors land on. Only the
+   defects that actually cost traffic get a row; a long title does not need
+   anyone's Monday.
+8. **Opportunities** — queries at position 4–15 with real impressions, valued
    as `impressions × (CTR@3 − CTR@current) × page earnings per click`, using
    **our own** CTR-by-position curve computed from our own query data rather
    than a generic chart. Capped at ten per site: a queue nobody can finish is a
@@ -88,7 +99,8 @@ pipeline we have never had.
 
 ## Switching it on
 
-1. **Run the schema** — `supabase/performance.sql`, once, after `schema.sql`.
+1. **Run the schemas** — `supabase/performance.sql` then
+   `supabase/serp-audit.sql`, once each, after `schema.sql`.
 2. **Create one Google service account**, enable the Search Console API, and
    add its email as a **restricted** user on every LINK property. Set
    `GSC_CLIENT_EMAIL` and `GSC_PRIVATE_KEY` in Vercel (keep the `\n` escapes in
@@ -105,9 +117,13 @@ pipeline we have never had.
    The same wrinkle bites twice: books answers on both `books.link.com.au` and
    `linkbooks.com.au`. Keep one canonical row per brand or the group totals
    double-count.
-4. **Nothing else.** The crons are already in `vercel.json`
-   (`/api/perf-sync` daily, `/api/perf-detect` Monday) and gated by the
-   existing `CRON_SECRET`.
+4. **Optional keys, each independent.** `DATAFORSEO_LOGIN` /
+   `DATAFORSEO_PASSWORD` for rank and competitor tracking;
+   `AHREFS_API_KEY` for backlinks and domain rating. Every cron no-ops
+   cleanly without its key, so these can be added one at a time.
+5. **Nothing else.** The crons are already in `vercel.json` and gated by the
+   existing `CRON_SECRET`. On Monday they run in dependency order — SERP and
+   audit land before the detectors, so the digest sees fresh data.
 
 Until step 2 is done the panel says so plainly and still works: the funnel
 tiles, the broken-form detector and the no-leads detector all run on our own
@@ -116,19 +132,58 @@ data.
 ## Files
 
 ```
-supabase/performance.sql   schema - sites registry, GSC tables, funnel, issues
+supabase/performance.sql   sites registry, GSC tables, funnel, issues
+supabase/serp-audit.sql    tracked keywords, SERP ranks, page audits
 api/_lib/gsc.js            service-account JWT + searchAnalytics, no deps
+api/_lib/serp.js           DataForSEO live SERP (ported from rankcheck)
+api/_lib/crawl.js          polite crawler + technical analyser
 api/perf-sync.js           daily: GSC -> tables, usage_events -> funnel_weekly
+api/serp-check.js          daily: drains the keyword backlog, 25 at a time
+api/audit-run.js           weekly: crawls top pages by clicks
+api/ahrefs-sync.js         weekly: DR, refdomains, traffic value only
 api/perf-detect.js         weekly: detectors -> perf_issues + Slack digest
 api/perf.js                panel data (GET) and issue actions (POST)
 assets/app.js              the performance panel
 ```
 
+## Adding keywords to track
+
+```sql
+insert into public.serp_keywords (site, keyword, location) values
+  ('linkbooks', 'bookkeeper brisbane', 'brisbane'),
+  ('linkbooks', 'xero training brisbane', 'brisbane');
+```
+
+`location` is free text mapped to a DataForSEO location in `api/_lib/serp.js`
+(brisbane, gold coast, sydney, …). Null means Australia-wide, which is right
+for a national service and wrong for a suburb trade — local intent is most of
+the value in these terms. The cron drains 25 a day, so adding a hundred
+keywords never breaks the schedule; it just takes four days to come round.
+
+**The crawler is polite by construction** — it honours robots.txt, identifies
+itself as `LINKEngineRoomBot`, rate limits to one request per host per 1.2s and
+never submits a form. Those rules are cheap here and expensive to retrofit, and
+the outbound play in `ENGINE.md` depends on being able to say we follow them.
+
+## Why so little of this is Ahrefs
+
+Not price — **contention**. The 400k monthly units belong to linkpixel's client
+delivery across ~97 projects, and roughly half were already spent when this was
+built. Every unit the Engine Room burns on LINK's own sites is one a paying
+client's audit cannot have. So the split is:
+
+- Owned-site performance → Search Console. Real numbers, not modelled. Free.
+- Rank and competitor positions → DataForSEO. Cents, not units.
+- Technical defects → our own crawler. Free.
+- Backlinks, DR, keyword volumes → Ahrefs, three calls per site per week.
+
 ## Known gaps, honestly
 
-- **Ahrefs is not wired yet** (stage 5). GSC plus our own data is most of the
-  value at none of the unit cost, and Ahrefs' strengths are monthly-cadence
-  concerns. The tables (`ahrefs_weekly`, `ahrefs_refdomains`) are there.
+- **Lost-link alerts are not built.** Unfiltered they are ~90% scraper churn,
+  and the filter that makes them signal (DR ≥ 30, pointing at a page that
+  earns) needs the refdomains endpoint paged per site — the one Ahrefs call
+  here that is not cheap. Worth doing once the money layer has a quarter of
+  data to point it at.
 - **`rescue.link.com.au` has no Ahrefs project** and `linkcowork` /
   `culture.link` have zero tracked keywords, so those will be thin when the
   Ahrefs layer lands. Nothing to fix in code — someone has to add them.
