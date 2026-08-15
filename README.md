@@ -1,5 +1,11 @@
 # link leads — the LINK group lead desk
 
+> The inbound half of **the Engine Room** (`engine.link.com.au`). The outbound
+> half — lead generation and business development — is specced in
+> [`ENGINE.md`](ENGINE.md), schema in `supabase/engine.sql`. Outbound targets
+> deliberately do not live in the `leads` table; they arrive here through
+> `/api/ingest` as `site='engine'` once a target responds.
+
 One central place every LINK site pushes its leads into: capture with full
 attribution (site, form, page, UTMs, referrer, visitor session), auto-route to
 the right owner per service line, work the pipeline
@@ -100,6 +106,8 @@ api/stats.js         dashboard numbers + OS bridge              session
 api/cron.js          hourly SLA reminder sweep                  CRON_SECRET
 t.js                 self-hosted tracker the sites embed
 supabase/schema.sql  run once
+supabase/engine.sql  run once, after schema.sql — the outbound tables
+ENGINE.md            the Engine Room: outbound spec + play 1
 ```
 
 ## Later (planned, not built)
