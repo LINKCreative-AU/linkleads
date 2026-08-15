@@ -14,7 +14,7 @@ One long random key each, into this project's `LEADS_INGEST_KEYS`:
 ```
 linkcreative:llk_...,linkmarketing:llk_...,linkbooks:llk_...,linkadvisors:llk_...,
 linkwealth:llk_...,linkadvance:llk_...,linkliving:llk_...,linkcowork:llk_...,
-linkrescue:llk_...
+linkrescue:llk_...,linkhq:llk_...,linkculture:llk_...
 ```
 
 The site half is the label on every lead and the tracker allowlist, so it has
@@ -25,7 +25,7 @@ sites send.
 
 | Site | Vercel env var | Value |
 |---|---|---|
-| all nine | `LINKLEADS_INGEST_KEY` | that site's key from step 1 |
+| all eleven | `LINKLEADS_INGEST_KEY` | that site's key from step 1 |
 | optional | `LINKLEADS_INGEST_URL` | defaults to `https://engine.link.com.au/api/ingest` |
 
 `LINKLEADS_INGEST_URL` exists so the host is a setting rather than a code
@@ -49,6 +49,21 @@ insert into public.routing_rules (position, site, service_line) values
   (90, 'linkrescue',  'rescue');
 ```
 
+`linkhq` carries several divisions through one site, so it routes on `form`
+rather than site — recruitment and offshore recruitment are the same employer
+form split by `where`, and they get separate rules so Ayu's desk sees offshore
+separately:
+
+```sql
+insert into public.routing_rules (position, site, form, service_line) values
+  (100, 'linkhq', 'recruitment',          'recruitment'),
+  (110, 'linkhq', 'offshore-recruitment', 'offshore'),
+  (120, 'linkhq', 'ai-consulting',        'ai'),
+  (130, 'linkhq', 'hosting',              'hosting'),
+  (140, 'linkhq', null,                   'group'),
+  (150, 'linkculture', null,              'culture');
+```
+
 ## What each site sends
 
 `form` is the second half of a routing rule, so a lead magnet can route
@@ -65,6 +80,8 @@ differently from an enquiry on the same site.
 | linkliving | `contact`, `appraisal`, `playbook` |
 | linkcowork | `tour` |
 | linkrescue | `contact`, `assessment` |
+| linkhq | `contact`, `recruitment`, `offshore-recruitment`, `ai-consulting`, `hosting`, `healthcheck`, `exit-check` |
+| linkculture | `culture-checkup`, `book-waitlist` |
 
 Every push carries name/email/phone/message, the qualifying answers as
 `details`, the landing page, referrer, UTMs and the `t.js` session id.
@@ -83,6 +100,19 @@ Every push carries name/email/phone/message, the qualifying answers as
 - **linkrescue's `started` / `progress` stages.** Only a completed assessment
   is pushed. The other two are an abandoned-cart trail with partial details.
 - **renoguide.** Content extraction project, no lead forms of its own.
+- **linkhq's `/api/candidates` and `/api/careers`.** Both are people, not
+  prospects: candidates joining the placement pool, and applicants for jobs at
+  LINK. The repo already keeps them as separate pipelines on purpose, and they
+  carry CVs. Pushing them into a sales desk would fire the unclaimed-lead siren
+  at jobseekers and put personal data in a pipeline built for prospects. If the
+  recruitment desk wants a candidate view, that is an ATS-shaped pipeline of
+  its own, not this table.
+- **linkhq's `/api/subscribe` and `/api/upload`.** A newsletter signup is not
+  an enquiry, and the upload route is a file helper.
+- **link-culture's `started` / `progress` stages** on the culture checkup, for
+  the same abandoned-cart reason as linkrescue. The book waitlist posts as
+  `started` but has no later stage - that single step is the whole form, so it
+  does push, under its own `book-waitlist` form name.
 - **The WordPress sites** still to be migrated.
 
 ## How it behaves when things break
