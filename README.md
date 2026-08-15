@@ -108,6 +108,7 @@ t.js                 self-hosted tracker the sites embed
 supabase/schema.sql  run once
 supabase/engine.sql  run once, after schema.sql — the outbound tables
 ENGINE.md            the Engine Room: outbound spec + play 1
+WIRING.md            which sites push in, and the keys/rules to switch it on
 ```
 
 ## Later (planned, not built)
