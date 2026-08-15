@@ -38,7 +38,7 @@ set* — a hygiene number that happens to create the incentive to fill it in.
 | **Our own tables** | sessions, form starts/submits, leads, won value | `usage_events` + `leads`, joined on `session_id` and landing page. This is the half nobody else has. |
 | **DataForSEO** | rank + every competitor's position on chosen keywords | A live SERP costs a fraction of a cent and returns the whole result page, so competitor positions come free in the same response. Ahrefs meters that separately. The pattern is ported from linkmarketing's `rankcheck`, in production since July. |
 | **Our own crawler** | technical defects on our pages | `api/_lib/crawl.js`. No key, no cost, and the same component scores prospects for the rebuild-for-rank play. |
-| **Ahrefs** | backlinks, domain rating, keyword volumes | Only the three things that need a trillion-edge link graph or purchased clickstream — they cannot be rebuilt at any sane cost. Three calls per site per week. |
+| **Ahrefs** | backlinks, domain rating, keyword volumes | Only what needs a trillion-edge link graph or purchased clickstream — it cannot be rebuilt at any sane cost. Three cheap calls per site weekly, plus the referring-domains report fortnightly. |
 
 **Vercel Web Analytics is deliberately not used.** `t.js` already captures
 everything it would give us — pageviews, referrers, devices, scroll, top pages
@@ -76,7 +76,13 @@ Search Console is connected.
    page, a noindex, a missing title) on a page real visitors land on. Only the
    defects that actually cost traffic get a row; a long title does not need
    anyone's Monday.
-8. **Opportunities** — queries at position 4–15 with real impressions, valued
+8. **Backlink lost** — a referring domain at DR ≥ 30 that stopped linking to
+   us in the last 45 days, with how long it had held the link. Unfiltered this
+   alert is famously ~90% scraper churn; the DR floor and Ahrefs' spam flag are
+   applied *at the API* so we are never billed for the noise in the first
+   place. Honest limit: the report says which domain stopped linking, not which
+   page it pointed at, so these cannot be priced the way a decaying page can.
+9. **Opportunities** — queries at position 4–15 with real impressions, valued
    as `impressions × (CTR@3 − CTR@current) × page earnings per click`, using
    **our own** CTR-by-position curve computed from our own query data rather
    than a generic chart. Capped at ten per site: a queue nobody can finish is a
@@ -140,7 +146,8 @@ api/_lib/crawl.js          polite crawler + technical analyser
 api/perf-sync.js           daily: GSC -> tables, usage_events -> funnel_weekly
 api/serp-check.js          daily: drains the keyword backlog, 25 at a time
 api/audit-run.js           weekly: crawls top pages by clicks
-api/ahrefs-sync.js         weekly: DR, refdomains, traffic value only
+api/ahrefs-sync.js         weekly: DR, refdomain count, traffic value
+api/refdomains-sync.js     fortnightly: quality refdomains + lost links
 api/perf-detect.js         weekly: detectors -> perf_issues + Slack digest
 api/perf.js                panel data (GET) and issue actions (POST)
 assets/app.js              the performance panel
@@ -177,13 +184,24 @@ client's audit cannot have. So the split is:
 - Technical defects → our own crawler. Free.
 - Backlinks, DR, keyword volumes → Ahrefs, three calls per site per week.
 
-## Known gaps, honestly
+### What the Ahrefs spend actually is
 
-- **Lost-link alerts are not built.** Unfiltered they are ~90% scraper churn,
-  and the filter that makes them signal (DR ≥ 30, pointing at a page that
-  earns) needs the refdomains endpoint paged per site — the one Ahrefs call
-  here that is not cheap. Worth doing once the money layer has a quarter of
-  data to point it at.
+Ahrefs bills per row returned, and the referring-domains report is the one call
+here that is not effectively free — 6 units a row, verified against a live
+call. So the query is shaped around that number:
+
+| Choice | Why |
+|---|---|
+| `where` DR ≥ 30 and not spam | Filtered server-side, so we are not billed for the churn we would throw away |
+| `select` only free columns | `traffic_domain` costs 10 units a row and `refdomains` costs 5 — selecting either would triple the bill for data no alert uses |
+| `history: since:<date>` | The API default is `all_time`, which returns every link ever lost |
+| 100 rows a site, twice a month | ~13k units a month, about 3% of the workspace allowance. Weekly would be ~26k, which stops being noise and starts competing with client delivery |
+
+A row whose `last_seen` is null is live; a non-null `last_seen` is the date the
+last live backlink from that domain disappeared. That is the lost-link signal
+straight from the same response — no second call.
+
+## Known gaps, honestly
 - **`rescue.link.com.au` has no Ahrefs project** and `linkcowork` /
   `culture.link` have zero tracked keywords, so those will be thin when the
   Ahrefs layer lands. Nothing to fix in code — someone has to add them.

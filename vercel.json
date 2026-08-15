@@ -21,6 +21,10 @@
       "schedule": "30 18 * * 0"
     },
     {
+      "path": "/api/refdomains-sync",
+      "schedule": "0 18 8,22 * *"
+    },
+    {
       "path": "/api/perf-detect",
       "schedule": "0 22 * * 0"
     }

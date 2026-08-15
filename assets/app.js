@@ -124,6 +124,7 @@
     ctr_compression: 'clicks lost, rank held', cannibalisation: 'brands competing',
     striking_distance: 'opportunity', not_converting: 'not converting',
     rank_drop: 'rank slipped', page_defect: 'technical fault',
+    lost_backlink: 'backlink lost',
   };
 
   // Hand-rolled because the house has no chart library and does not need one:

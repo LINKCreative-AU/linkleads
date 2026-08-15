@@ -48,13 +48,14 @@ module.exports = async (req, res) => {
     const since90 = new Date(now - 90 * DAY).toISOString();
     const since10w = new Date(now - 70 * DAY).toISOString().slice(0, 10);
 
-    const [pages, queries, funnel, wonLeads, ranks, audits] = await Promise.all([
+    const [pages, queries, funnel, wonLeads, ranks, audits, lostLinks] = await Promise.all([
       sbGet(`gsc_pages?day=gte.${since56}&select=site,day,page,clicks,impressions,position&limit=100000`),
       sbGet(`gsc_queries?week=gte.${since10w}&select=site,week,query,page,clicks,impressions,position&limit=50000`),
       sbGet(`funnel_weekly?week=gte.${since10w}&select=*&limit=20000`),
       sbGet(`leads?status=eq.won&created_at=gte.${since90}&select=site,value_cents,details,page_url&limit=5000`),
       sbGet(`serp_ranks?day=gte.${new Date(now - 21 * DAY).toISOString().slice(0, 10)}&select=site,keyword_id,day,position,url,competitors&limit=20000`),
       sbGet('audit_pages?select=site,url,score,issues,checked_at&limit=5000'),
+      sbGet(`ahrefs_refdomains?lost=eq.true&last_seen=gte.${new Date(now - 45 * DAY).toISOString().slice(0, 10)}&select=site,domain,dr,first_seen,last_seen&order=dr.desc&limit=500`),
     ]);
     const keywords = (ranks || []).length
       ? (await sbGet('serp_keywords?select=id,site,keyword,location&limit=5000')) || []
@@ -288,6 +289,32 @@ module.exports = async (req, res) => {
           headline: `${path}: ${serious.map((i) => crawl.ISSUE_LABEL[i] || i).join(', ')}.` +
             (rate > 0 ? ` This page earns ${money(rate)} a click.` : ''),
           evidence: { url: a.url, score: a.score, issues: a.issues },
+        });
+      }
+
+      // ---- 5d. lost quality backlinks. Only DR>=30, and only losses inside
+      // the last 45 days so old ones age out and auto-resolve instead of
+      // sitting on the queue forever. Unfiltered, this alert is famous for
+      // being ~90% scraper churn; the DR floor and the spam flag applied at
+      // the API is what turns it into signal.
+      //
+      // Honest limit: the refdomains report says which domain stopped linking,
+      // not which page it pointed at, so these cannot be priced the way a
+      // decaying page can. Page-level attribution needs the backlinks endpoint
+      // at roughly ten times the units, which is not worth it until one of
+      // these alerts has actually cost us something.
+      for (const d of (lostLinks || []).filter((x) => x.site === site)) {
+        const held = d.first_seen
+          ? Math.floor((new Date(d.last_seen) - new Date(d.first_seen)) / (365 * DAY))
+          : 0;
+        add({
+          site, kind: 'lost_backlink', subject: d.domain,
+          severity: clamp(Math.round((d.dr || 0) * 0.7), 20, 85),
+          value_cents_at_risk: null,
+          headline: `${d.domain} (DR ${Math.round(d.dr || 0)}) stopped linking to us` +
+            (held >= 1 ? ` after ${held} year${held === 1 ? '' : 's'}` : '') +
+            `. Worth checking whether the page moved or the link was pulled.`,
+          evidence: { domain: d.domain, dr: d.dr, first_seen: d.first_seen, last_seen: d.last_seen },
         });
       }
     }
