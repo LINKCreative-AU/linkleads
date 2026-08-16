@@ -1,19 +1,55 @@
 {
   "crons": [
-    { "path": "/api/cron", "schedule": "0 * * * *" }
+    {
+      "path": "/api/cron",
+      "schedule": "0 * * * *"
+    },
+    {
+      "path": "/api/perf-sync",
+      "schedule": "0 17 * * *"
+    },
+    {
+      "path": "/api/serp-check",
+      "schedule": "30 17 * * *"
+    },
+    {
+      "path": "/api/audit-run",
+      "schedule": "0 18 * * 0"
+    },
+    {
+      "path": "/api/ahrefs-sync",
+      "schedule": "30 18 * * 0"
+    },
+    {
+      "path": "/api/refdomains-sync",
+      "schedule": "0 18 8,22 * *"
+    },
+    {
+      "path": "/api/perf-detect",
+      "schedule": "0 22 * * 0"
+    }
   ],
   "headers": [
     {
       "source": "/(.*)",
       "headers": [
-        { "key": "X-Robots-Tag", "value": "noindex, nofollow" }
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
       ]
     },
     {
       "source": "/t.js",
       "headers": [
-        { "key": "Access-Control-Allow-Origin", "value": "*" },
-        { "key": "Cache-Control", "value": "public, max-age=3600" }
+        {
+          "key": "Access-Control-Allow-Origin",
+          "value": "*"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=3600"
+        }
       ]
     }
   ]
