@@ -115,6 +115,7 @@ supabase/performance.sql  run once, after schema.sql — the performance desk
 ENGINE.md            the Engine Room: outbound spec + play 1
 WIRING.md            which sites push in, and the keys/rules to switch it on
 PERFORMANCE.md       the performance desk: sources, detectors, setup
+GOLIVE.md            start here — nothing to a working login, in order
 ```
 
 ## Later (planned, not built)
