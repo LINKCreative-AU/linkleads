@@ -82,6 +82,9 @@ optional `OS_SUMMARY_URL` bridge surfaces a read-only Online Services tile.
 
 ## Transactional sites: `external_id`
 
+*(The full map of which system holds what, and why an ARO lead is in more than
+one of them, is in the Online Services portal repo at `docs/lead-flow.md`.)*
+
 A marketing site pushes a lead once. **DASPA and ABN Assist push the same
 person more than once by design** — at submission, again when Stripe confirms
 the payment, and again if Stripe replays a webhook it is not sure landed.
