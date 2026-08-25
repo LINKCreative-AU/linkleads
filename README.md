@@ -19,6 +19,15 @@ optional `OS_SUMMARY_URL` bridge surfaces a read-only Online Services tile.
 1. **GitHub**: this repo → import into Vercel as a new project
    (team: LINK HQ), then add the chosen domain (e.g. `leads.link.com.au`)
    in project → Settings → Domains, and point DNS at Vercel.
+
+   **Not done as at 25 August 2026.** `leads.link.com.au` is NXDOMAIN, and
+   `linkleads-link-hq.vercel.app` answers `/api/ingest` with a `401` SSO
+   challenge because Vercel Authentication is on. So there is no address a site
+   can push to yet. Attach the domain, and set deployment protection to cover
+   **preview only** (or issue a Protection Bypass for Automation secret) —
+   a custom domain does not by itself bypass protection that is configured to
+   cover production. The sites fail closed with a log line until then, so they
+   are safe to deploy first.
 2. **Supabase**: create a project (call it `linkleads`), open the SQL editor,
    run `supabase/schema.sql` once, then every dated migration beside it in
    date order (`2026-08-24-external-id.sql` today). `schema.sql` is the base
