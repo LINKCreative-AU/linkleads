@@ -60,4 +60,20 @@ async function notifyNewLead(lead) {
   }
 }
 
-module.exports = { slack, email, leadLink, notifyNewLead };
+/* A site pushing an update on a lead that already exists.
+
+   Slack only, and only when the site said what changed. The doorbell is worth
+   ringing for "they paid" and not worth ringing for a webhook replay that
+   carried nothing new, and the timeline in the dashboard records every update
+   either way. No email: the owner already has the lead, and a second inbox
+   entry per payment is how a notification channel gets muted. */
+async function notifyLeadUpdate(lead, note) {
+  if (!note) return;
+  const who = lead.assignee_name ? `owner *${lead.assignee_name}*` : '*in triage*';
+  await slack(
+    `:arrows_counterclockwise: *Lead update - ${lead.name || lead.email || 'unknown'}* (${lead.site}, ${who})\n` +
+    `${note}\n<${leadLink(lead.id)}|Open in LINK Leads>`
+  );
+}
+
+module.exports = { slack, email, leadLink, notifyNewLead, notifyLeadUpdate };

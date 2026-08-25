@@ -19,8 +19,20 @@ optional `OS_SUMMARY_URL` bridge surfaces a read-only Online Services tile.
 1. **GitHub**: this repo → import into Vercel as a new project
    (team: LINK HQ), then add the chosen domain (e.g. `leads.link.com.au`)
    in project → Settings → Domains, and point DNS at Vercel.
+
+   **Not done as at 25 August 2026.** `leads.link.com.au` is NXDOMAIN, and
+   `linkleads-link-hq.vercel.app` answers `/api/ingest` with a `401` SSO
+   challenge because Vercel Authentication is on. So there is no address a site
+   can push to yet. Attach the domain, and set deployment protection to cover
+   **preview only** (or issue a Protection Bypass for Automation secret) —
+   a custom domain does not by itself bypass protection that is configured to
+   cover production. The sites fail closed with a log line until then, so they
+   are safe to deploy first.
 2. **Supabase**: create a project (call it `linkleads`), open the SQL editor,
-   run `supabase/schema.sql` once. It seeds the starter routing rules
+   run `supabase/schema.sql` once, then every dated migration beside it in
+   date order (`2026-08-24-external-id.sql` today). `schema.sql` is the base
+   and is never edited after a project exists; each migration is written to be
+   safe to re-run. The base seeds the starter routing rules
    (creative → Mulu, marketing → David, books → Day One, advisors → triage);
    owner emails get attached in the dashboard's routing panel once those
    people have accounts.
@@ -77,6 +89,45 @@ optional `OS_SUMMARY_URL` bridge surfaces a read-only Online Services tile.
    params, `sessionStorage.getItem('ll_sid')`) and include them in the POST
    to its own API route, which forwards them here.
 
+## Transactional sites: `external_id`
+
+*(The full map of which system holds what, and why an ARO lead is in more than
+one of them, is in the Online Services portal repo at `docs/lead-flow.md`.)*
+
+A marketing site pushes a lead once. **DASPA and ABN Assist push the same
+person more than once by design** — at submission, again when Stripe confirms
+the payment, and again if Stripe replays a webhook it is not sure landed.
+
+So those sites send `external_id`: their own claim or order id. The first push
+creates the lead; every later push with the same `(site, external_id)` updates
+that lead and appends an `updated` event to its timeline instead of creating a
+second one. The unique index that backs this is in
+`supabase/2026-08-24-external-id.sql`.
+
+```js
+// submission
+{ form: 'dasp-claim', external_id: claimId, name, email, phone, details: {...} }
+// payment confirmed, minutes later, same lead
+{ form: 'dasp-claim', external_id: claimId, value_cents: 16390,
+  note: 'Payment received — $163.90' }
+```
+
+An update carries **facts, never pipeline state**. It may correct the name,
+phone, `details` and `value_cents`; it never touches `status`, the assignee or
+`last_activity_at`. Those belong to whoever is working the lead, and a customer
+paying is not the owner doing something about it — bumping `last_activity_at`
+there would silence the very "this has gone quiet" reminder the payment makes
+more urgent. A field the push omits is left alone rather than blanked, because
+the second push carries the payment and little else.
+
+`note` is optional and is what the Slack update line says. No note, no Slack:
+a replayed webhook that changed nothing should not ring the doorbell.
+
+The two ARO service lines (`dasp`, `abn`) are seeded unassigned on purpose —
+that team works its queue in the Online Services portal, so these land in
+triage and `LEADS_FALLBACK_TO` hears about them until somebody sets an owner in
+the routing panel.
+
 ## How routing works
 
 At ingest, the first **active** rule (ordered by position) whose site + form
@@ -99,7 +150,8 @@ api/routing.js       routing rules read + admin edit            session
 api/stats.js         dashboard numbers + OS bridge              session
 api/cron.js          hourly SLA reminder sweep                  CRON_SECRET
 t.js                 self-hosted tracker the sites embed
-supabase/schema.sql  run once
+supabase/schema.sql  run once, then the dated migrations beside it
+tests/               node tests/<name>.mjs, no runner, no dependencies
 ```
 
 ## Later (planned, not built)
